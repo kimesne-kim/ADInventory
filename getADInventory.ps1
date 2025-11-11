@@ -1,3 +1,4 @@
+#Requires -RunAsAdministrator
 # Licenced under MIT License. See: https://opensource.org/licenses/MIT
 
 <#
@@ -44,7 +45,7 @@ if ($PSBoundParameters.Count -ne 0) {
 $DEFAULT_PROTOCOL = 'DCOM'; # Default protocol is DCOM
 $DEFAULT_JSON_FILE_NAME = 'machines.json'; # Default file name to save the results
 $DEFAULT_STATS_FOLDER = 'stats'; # Default statistics folder
-$DEFAULT_TIMEOUT = 12; # Timeout for the session creation;
+$DEFAULT_TIMEOUT = 10; # Timeout for the session creation;
 $DEFAULT_UUID_MAC_DELIMITER = '====';
 $DEFAULT_MULTI_ITEM_DELIMITER = ' :==: ';
 
@@ -185,7 +186,7 @@ function get-ADInventoryDHCPLeasedAddresses {
 
 	# Create a CIM session to the DHCP server
 	try {
-		$admin_session = New-CimSession -ComputerName $dhcp_server -SessionOption $protocol -Credential $credential -ErrorAction Stop;
+		$admin_session = New-CimSession -ComputerName $dhcp_server -SessionOption $protocol -Credential $credential -ErrorAction Stop -OperationTimeoutSec $DEFAULT_TIMEOUT;
 		# Get all DHCP leases from the server
 		$leases = Get-DhcpServerv4Lease -CimSession $admin_session -AllLeases -ScopeId $scope_id -ErrorAction Stop;
 	}
@@ -238,7 +239,7 @@ function new-ADInventorySessionsForAccesibleMachines {
 
 	foreach ($i in (0..($IPs.Length - 1))) {
 		try {
-			$current_session = New-CimSession -ComputerName $IPs[$i] -SessionOption $protocol -Credential $credential;
+			$current_session = New-CimSession -ComputerName $IPs[$i] -SessionOption $protocol -Credential $credential -OperationTimeoutSec $DEFAULT_TIMEOUT;
 			# If the session is created successfully, add it to the $sessions array
 			# And increment the session_id
 			if ($null -ne $current_session) {
