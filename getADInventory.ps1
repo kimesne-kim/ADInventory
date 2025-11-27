@@ -25,6 +25,7 @@ param (
 	$dhcp_server,
 	[Array] $scope_ids,
 	$archive_mode = $false,
+	$filter_out_usb_disks = $true,
 	$no_of_machines,
 	[pscredential]$credential
 )
@@ -299,11 +300,18 @@ function Get-ADInventoryAllInfo {
 			# Use the system product UUID and MAC address to create a better unique identifier
 			$uuid = $systemProduct.UUID;
 			$mac = $network | Where-Object { $_.IPEnabled -and $_.DHCPenabled -and $_.MacAddress } | Select-Object -First 1 -ExpandProperty MACAddress;
+			# Some machines may have manual IP configuration, so we need to check if no MAC address is found
+			if ($null -eq $mac) {
+				$mac = $network | Where-Object { $_.IPEnabled -and $_.MacAddress } | Select-Object -First 1 -ExpandProperty MACAddress;
+			}
 			$betterUUID = "$uuid$uuid_mac_delimiter$mac";
 			
 			# If this machine is already in the old UUID map, skip it
 			if ($null -ne $uuid -and $null -ne $mac -and $oldUUIDMap.Contains($betterUUID) -and $oldUUIDMap[$betterUUID].ContainsKey('cimResults')) {
 				Write-Host "Machine is already in the old UUID map: $($sessions[$i].ComputerName) with UUID: $betterUUID. Skipping...";
+				$cimResults[$sessions[$i].ComputerName] = [ordered]@{};
+				$cimResults[$sessions[$i].ComputerName].systemProduct = $systemProduct;
+				$cimResults[$sessions[$i].ComputerName].network = $network;
 				continue; # Skip this machine if it is already in the old UUID map
 			}
 
@@ -406,6 +414,10 @@ function New-ADInventoryUUIDMap {
 			$uuid = $CimResults[$ip].systemProduct.UUID;
 			# Get mac address from the network adapter configuration
 			$mac = $CimResults[$ip].network | Where-Object { $_.IPEnabled -and $_.DHCPenabled -and $_.MacAddress } | Select-Object -First 1 -ExpandProperty MACAddress;
+			# Some machines may have manual IP configuration, so we need to check if no MAC address is found
+			if ($null -eq $mac) {
+				$mac = $CimResults[$ip].network | Where-Object { $_.IPEnabled -and $_.MacAddress } | Select-Object -First 1 -ExpandProperty MACAddress;
+			}
 
 			# Sometimes, UUID may not be unique. Concatenate the IP and MAC address to create a better unique identifier.
 			$betterUUID = "$uuid$uuid_mac_delimiter$mac";
@@ -413,7 +425,7 @@ function New-ADInventoryUUIDMap {
 
 			# If the old results contain the UUID, change the current IP address cause it may be changed sometimes
 			if ($oldUUIDMap.Contains($betterUUID)) {
-				Write-Host "Old data contains this machine: IP: $ip, UUID: $betterUUID. Updating current IP address.";
+				Write-Host "Old data contains this machine: IP: $ip, UUID: $betterUUID. Updating only the current IP address.";
 				$UUIDmap[$betterUUID].currentIP = $ip;
 			}
 
@@ -430,6 +442,8 @@ function New-ADInventoryUUIDMap {
 				}
 				else {
 					Write-Warning "UUID or MAC address is null for IP: $ip";
+					Write-Warning "UUID: $uuid";
+					Write-Warning "MAC: $mac";
 					Write-Host $_;
 					Write-Host $_.ScriptStackTrace;
 				}
@@ -649,7 +663,24 @@ function New-ADInventoryCSVStatistics {
 		if ($_.Value.cimResults.disk -is [Array]) {
 			$total = (($_.Value.cimResults.disk.Size) | Measure-Object -Sum).Sum 
 		}
-		else { $total = $_.Value.cimResults.disk.Size } Write-Output @{
+		else { 
+			$total = $_.Value.cimResults.disk.Size 
+		} 
+		# Filter out the USB disks
+		if ($filter_out_usb_disks) {
+			$disks = $_.Value.cimresults.disk;
+			if ($_.Value.cimResults.disk -is [Array]) {
+				$filteredDisks = @();
+				$disks | ForEach-Object { 
+					$disk = $_;
+					if ($disk.interfaceType -ne "USB") { 
+						$filteredDisks += $disk;
+					}
+				}
+				$_.Value.cimresults.disk = $filteredDisks;
+			}
+		}
+		Write-Output @{
 			'UUID'        = $_.Key.split($uuid_mac_delimiter)[0];
 			'MAC'         = $_.Key.split($uuid_mac_delimiter)[1];
 			'CSName'      = $_.Value.cimResults.os.CSName;
